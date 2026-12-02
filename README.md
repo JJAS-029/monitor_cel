@@ -88,6 +88,11 @@ En el reloj (**Agentes → Voz**) puedes dictar o escribir:
   al reloj (ver arriba). Al terminar, te resume lo que hizo.
 - **Anota una idea**: se agrega a `<repo>/docs/ideas.md` con fecha (sin commit).
 
+**Agente** (en el reloj, «Agente: …»): **Auto** usa Claude, salvo que le quede 25 % o menos de su ventana de 5 h y
+Gemini tenga más; **Claude** o **Gemini** fijos (Gemini corre con `agy -p` de Antigravity: modo `plan` para preguntas y
+`accept-edits` para tareas). **Seguir** continúa la última conversación (`claude --resume` / `agy --conversation`) con
+el mismo agente y repo.
+
 Los repos son las carpetas con `.git` junto a este proyecto. Lo dictado viaja por stdin a `claude`, nunca dentro del
 comando. Un trabajo a la vez; pide el mismo token del reloj.
 

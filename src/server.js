@@ -40,7 +40,20 @@ const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
 // Aprobar permisos de Claude Code desde el reloj (ver src/permisos.js y scripts/koala-permiso.py).
 const permisos = crearPermisos({ dirKoala: path.join(DIR_CLAUDE, 'koala'), alCambiar: () => enviarEstado() });
 // Voz desde el reloj (preguntas, tareas e ideas para Claude) y «avisa» (ver src/voz.js y scripts/avisa.py).
-const voz = crearVoz({ repos: () => descubrirReposGit(), dirKoala: path.join(DIR_CLAUDE, 'koala'), alCambiar: () => enviarEstado() });
+const voz = crearVoz({
+  repos: () => descubrirReposGit(),
+  dirKoala: path.join(DIR_CLAUDE, 'koala'),
+  // % libre de las ventanas de 5 h, para elegir agente en modo «auto».
+  cuotas: () => {
+    const c = resumenUso().cinco;
+    const g = (antigravityData.modelos || []).find((m) => /gemini/i.test(m.grupo || m.nombre) && m.ventana === '5h');
+    return {
+      claude: c && typeof c.pct === 'number' ? 100 - c.pct : null,
+      gemini: g && typeof g.restantePct === 'number' ? g.restantePct : null,
+    };
+  },
+  alCambiar: () => enviarEstado(),
+});
 const TURNO_MAXIMO_MS = 15 * 60 * 1000;
 
 const CLAVE_ESTADO = 'koala.estado';

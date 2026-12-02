@@ -58,6 +58,27 @@ Después abre una terminal nueva, ejecuta `agy` una sola vez para iniciar sesió
 
 > Puedes inspeccionar la respuesta cruda en `http://localhost:4747/api/antigravity/raw`.
 
+## Aprobar permisos de Claude Code desde el reloj (Wear OS)
+
+Con la app **JJAS Tools** del Galaxy Watch puedes responder «Permitir / Denegar» cuando Claude Code te pide permiso.
+
+1. Copia `scripts/koala-permiso.py` a `~/.claude/koala/` y regístralo en `~/.claude/settings.json`:
+   ```json
+   "PermissionRequest": [{ "matcher": "", "hooks": [{ "type": "command",
+     "command": "python \"C:/Users/<usuario>/.claude/koala/koala-permiso.py\"", "timeout": 45 }] }]
+   ```
+2. Al arrancar, el servidor crea un token de 8 letras en `~/.claude/koala/reloj-token` (no se sube a ningún lado).
+   Escríbelo en el reloj: **Agentes → Token del reloj**.
+3. En el reloj enciende **Avisarme**. Cuando Claude pida permiso, el reloj vibra con «Claude pide: Bash · npm test»
+   y los botones **Permitir / Denegar**.
+
+Cómo funciona y por qué es seguro:
+- El hook deja la petición en `POST /api/permiso` (solo acepta llamadas de esta misma PC) y espera hasta 30 s.
+- El reloj la ve en `/api/state` (campo `permiso`) y responde en `POST /api/permiso/responder` con el token en
+  la cabecera `X-Koala-Token`. Cinco tokens equivocados bloquean esa dirección 10 minutos.
+- Si el reloj no está escuchando (no ha leído el estado con su token en los últimos 45 s), el hook no espera nada.
+  Si no respondes a tiempo, o el servidor no está, Claude te pregunta en la PC como siempre.
+
 ## Si el celular no carga la página por Wi-Fi
 
 Permite el puerto `4747` en PowerShell (como administrador):

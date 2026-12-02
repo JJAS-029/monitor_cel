@@ -19,6 +19,7 @@ const sistemaMod = require('./sistema');
 const antigravityMod = require('./antigravity');
 const controlesMod = require('./controles');
 const notificacionesMod = require('./notificaciones');
+const { crearPermisos } = require('./permisos');
 
 const PORT = Number(process.env.PORT || 4747);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -35,6 +36,8 @@ const RUTA_COMPARTIDO = path.join(DIR_CLAUDE, 'koala', 'compartido.json');
 const CLAVES_LOCALES = ['koala.clima', 'koala.servicios', 'koala.musica'];
 const reciente = (c, ms) => !!(c && c.ts && Date.now() - c.ts < ms);
 const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
+// Aprobar permisos de Claude Code desde el reloj (ver src/permisos.js y scripts/koala-permiso.py).
+const permisos = crearPermisos({ dirKoala: path.join(DIR_CLAUDE, 'koala'), alCambiar: () => enviarEstado() });
 const TURNO_MAXIMO_MS = 15 * 60 * 1000;
 
 const CLAVE_ESTADO = 'koala.estado';
@@ -718,6 +721,7 @@ function construirEstado() {
       planUsd: config().get('costoPlanMensualUSD', 0),
     }),
     claudeNecesita,
+    permiso: permisos.estado(),
     inactivoMin: alguienTrabajando() ? 0 : Math.floor((Date.now() - inicioServidor) / 60000),
     minutosSiesta: config().get('minutosParaSiesta', 20),
     minutosTreparse: config().get('minutosParaTreparse', 120),
@@ -856,6 +860,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (ruta === '/api/state' && req.method === 'GET') {
+    permisos.visita(req);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(construirEstado()));
     return;
@@ -864,6 +869,27 @@ const server = http.createServer(async (req, res) => {
   if (ruta === '/api/antigravity/raw' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(antigravityData, null, 2));
+    return;
+  }
+
+  // ---------- Permisos de Claude Code desde el reloj ----------
+  if (ruta.startsWith('/api/permiso')) {
+    let out;
+    if (ruta === '/api/permiso/responder' && req.method === 'POST') {
+      out = permisos.responder(req, await leerCuerpo(req));
+    } else if (!permisos.esLocal(req)) {
+      out = { ok: false, error: 'solo_local' }; // pedir, consultar y cancelar: solo el hook de esta PC
+    } else if (ruta === '/api/permiso' && req.method === 'POST') {
+      out = permisos.pedir(await leerCuerpo(req));
+    } else if (ruta === '/api/permiso/cancelar' && req.method === 'POST') {
+      out = permisos.cancelar(String((await leerCuerpo(req)).id || ''));
+    } else if (req.method === 'GET') {
+      out = permisos.consultar(ruta.slice('/api/permiso/'.length));
+    } else {
+      out = { ok: false };
+    }
+    res.writeHead(out.error === 'token' ? 403 : 200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(out));
     return;
   }
 

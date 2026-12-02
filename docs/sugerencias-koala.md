@@ -94,6 +94,8 @@ porque comparten `necesidades` y si no la energía brinca de un valor a otro):
 
 ## 5. Barras de Claude Code como «libre», igual que Antigravity
 
+> ✓ Aplicado el 1 dic. 2026 (`public/koala.js` y `public/index.html`).
+
 En la tarjeta de cuotas, Antigravity dice lo que **queda** («40 % libre») y Claude Code lo que ya se **usó**
 («67 % usado»). Para que todo se lea igual (como en el koala de VS Code), Claude Code también debe mostrar lo que queda.
 

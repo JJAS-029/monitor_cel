@@ -30,6 +30,10 @@ const RUTA_ESTADO_AGY = path.join(DIR_CLAUDE, 'koala-estado-antigravity.json');
 const RUTA_USO = path.join(DIR_CLAUDE, 'koala-uso.json');
 const DIR_PROYECTOS = path.join(DIR_CLAUDE, 'projects');
 const RUTA_COMPARTIDO = path.join(DIR_CLAUDE, 'koala', 'compartido.json');
+// Lecturas de este equipo compartidas con VS Code y Antigravity (no van a la nube). Quien consulta guarda el resultado
+// con su hora (ts) y los demás lo toman mientras sea reciente: así nadie repite consultas. Igual que koala_monitor.
+const CLAVES_LOCALES = ['koala.clima', 'koala.servicios', 'koala.musica'];
+const reciente = (c, ms) => !!(c && c.ts && Date.now() - c.ts < ms);
 const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
 const TURNO_MAXIMO_MS = 15 * 60 * 1000;
 
@@ -37,7 +41,7 @@ const CLAVE_ESTADO = 'koala.estado';
 const CLAVES_RUTINA = ['koala.dia', 'koala.logros', 'koala.contadores', 'koala.ultimoError'];
 const CLAVES_COMPARTIDAS = [
   CLAVE_ESTADO, 'koala.pomodoro', 'koala.alarmas', 'koala.carruseles', 'koala.lugarClima',
-  'koala.ajustes', 'koala.monitorAceptado', ...CLAVES_RUTINA,
+  'koala.ajustes', 'koala.monitorAceptado', 'koala.usoApi', 'koala.antigravity', ...CLAVES_RUTINA,
 ];
 
 // ---------- Configuración local persistente ----------
@@ -116,12 +120,15 @@ compartido = crearCompartido({
   ruta: RUTA_COMPARTIDO,
   globalState: globalStateBase,
   claves: CLAVES_COMPARTIDAS,
+  locales: CLAVES_LOCALES,
   alCambiar(claves) {
     if (claves.includes(CLAVE_ESTADO)) recargarEstado();
     if (claves.includes('koala.pomodoro') && pomodoro) pomodoro.recargar();
     if (claves.includes('koala.alarmas') && alarmas) alarmas.recargar();
     if (claves.some((k) => CLAVES_RUTINA.includes(k)) && rutina) rutina.recargar();
     if (claves.includes('koala.lugarClima')) medirClima().then(enviarEstado);
+    // El uso de Anthropic que consultó VS Code (o este servidor, si es el líder): una sola consulta para todos.
+    if (claves.includes('koala.usoApi') && adoptarUsoApi(compartido.get('koala.usoApi'))) actualizarConsumo();
     enviarEstado();
   },
 });
@@ -178,7 +185,10 @@ const consumo = crearConsumo({
 });
 
 function oficial() {
-  const base = usoOficial || {};
+  // La status line solo sirve mientras es reciente: con más de 5 h su ventana de 5 h ya no dice nada de hoy
+  // (antes se tomaba como «reiniciada», o sea Claude al 100 % libre). Igual que koala_monitor 1.13.2.
+  const fresco = usoOficial && usoOficial.actualizado && Date.now() / 1000 - usoOficial.actualizado < 5 * 3600;
+  const base = fresco ? usoOficial : {};
   if (usoApi && (!base.actualizado || usoApi.actualizado >= base.actualizado)) {
     return { ...base, five_hour: usoApi.five_hour, seven_day: usoApi.seven_day, actualizado: usoApi.actualizado, fuente: 'anthropic' };
   }
@@ -396,11 +406,27 @@ function actualizarConsumo() {
   enviarEstado();
 }
 
+// Toma el uso de Anthropic que dejó quien consultó (VS Code o este servidor), si es más nuevo que el de aquí.
+function adoptarUsoApi(c) {
+  if (!c) return false;
+  if (c.uso && (!usoApi || (c.uso.actualizado || 0) >= (usoApi.actualizado || 0))) usoApi = c.uso;
+  estadoApi.error = c.error || null;
+  estadoApi.ultima = c.ultima || estadoApi.ultima;
+  return true;
+}
+// Solo el líder le pregunta a Anthropic (con VS Code abierto, lo hace VS Code) y comparte la respuesta en
+// compartido.json: varias consultas con el mismo token hacen que Anthropic conteste 429. Igual que koala_monitor.
 async function consultarAnthropic(forzar) {
   estadoApi.activo = !!config().get('usoDesdeAnthropic', false);
   if (!estadoApi.activo) return;
-  if (!forzar && Date.now() < proximaConsultaApi) return;
-  proximaConsultaApi = Date.now() + Math.max(2, config().get('minutosEntreConsultas', 5)) * 60000;
+  // Si el dato compartido es viejo (la líder corre una versión anterior o dejó de consultar), pregunta esta misma.
+  const c = contexto.globalState.get('koala.usoApi');
+  const intervalo = Math.max(2, config().get('minutosEntreConsultas', 5)) * 60000;
+  // Sin ningún dato todavía, primero se le da tiempo a la líder (al arrancar, todas las ventanas a la vez).
+  const desde = c && c.ultima ? c.ultima : (Date.now() - process.uptime() * 1000);
+  const viejo = Date.now() - desde > 2 * intervalo + 60000;
+  if (!forzar && ((!lider.esLider() && !viejo) || Date.now() < proximaConsultaApi)) return;
+  proximaConsultaApi = Date.now() + intervalo;
   const r = await anthropic.consultarUso(DIR_CLAUDE);
   if (r.uso) {
     usoApi = r.uso;
@@ -410,20 +436,59 @@ async function consultarAnthropic(forzar) {
     estadoApi.error = r.error;
     if (r.esperarMin) proximaConsultaApi = Date.now() + r.esperarMin * 60000;
   }
+  compartido.update('koala.usoApi', { uso: usoApi, error: estadoApi.error, ultima: estadoApi.ultima });
   actualizarConsumo();
 }
 
 // ---------- Consulta de Antigravity (CLI oficial `agy`) ----------
 let consultandoAgy = false;
+// El dato compartido usa el formato de koala_monitor ({ grupos: [{ nombre, modelos, limites: [{ ventana: '5h' |
+// 'semana', restantePct, reinicio }] }] }); este panel usa una lista de «modelos». Se traduce en los dos sentidos.
+const ESTADO_AGY = { sin_agy: 'no_instalado', no_instalado: 'sin_agy' };
+function agyDesdeCompartido(c) {
+  const modelos = [];
+  for (const g of c.grupos || []) {
+    const corto = String(g.nombre || 'Antigravity').replace(/\s+models$/i, '');
+    const limites = (g.limites || []).slice().sort((a, b) => (a.ventana === '5h' ? -1 : b.ventana === '5h' ? 1 : 0));
+    for (const l of limites) {
+      const vent = l.ventana === '5h' ? '5 h' : l.ventana === 'semana' ? 'Semana' : l.nombre;
+      modelos.push({ nombre: `${corto} · ${vent}`, grupo: g.nombre, ventana: l.ventana === 'semana' ? 'weekly' : l.ventana,
+        restantePct: l.restantePct, usadoPct: 100 - l.restantePct, reinicio: l.reinicio, estado: null });
+    }
+  }
+  return { estado: ESTADO_AGY[c.estado] || c.estado, plan: null, modelos, error: c.error || null, actualizado: c.actualizado };
+}
+function agyACompartido(d) {
+  const grupos = [];
+  for (const m of d.modelos || []) {
+    const nombre = m.grupo || m.nombre;
+    let g = grupos.find((x) => x.nombre === nombre);
+    if (!g) grupos.push(g = { nombre, modelos: '', limites: [] });
+    g.limites.push({ id: '', nombre: m.nombre, ventana: m.ventana === 'weekly' ? 'semana' : m.ventana === '5h' ? '5h' : String(m.ventana || ''),
+      restantePct: m.restantePct, reinicio: typeof m.reinicio === 'number' ? m.reinicio : null });
+  }
+  return { estado: ESTADO_AGY[d.estado] || d.estado, grupos, error: d.error || null, actualizado: d.actualizado };
+}
 async function consultarAntigravity(forzar) {
   if (consultandoAgy) return;
+  const intervalo = Math.max(2, config().get('minutosEntreConsultasAgy', 5)) * 60000;
+  // Si VS Code la consultó hace poco, se usa su dato y no se vuelve a correr agy.
+  const c = compartido.get('koala.antigravity');
+  if (!forzar && c && c.actualizado && Date.now() - c.actualizado < intervalo + 60000) {
+    antigravityData = agyDesdeCompartido(c);
+    sincronizarEnergiaYAnimo();
+    if (lider.esLider()) guardarEstado();
+    enviarEstado();
+    return;
+  }
   if (!forzar && Date.now() < proximaConsultaAgy) return;
   consultandoAgy = true;
-  proximaConsultaAgy = Date.now() + Math.max(2, config().get('minutosEntreConsultasAgy', 5)) * 60000;
+  proximaConsultaAgy = Date.now() + intervalo;
   try {
     antigravityData = await antigravityMod.consultarAntigravity();
+    if (antigravityData.estado === 'ok') compartido.update('koala.antigravity', agyACompartido(antigravityData));
     sincronizarEnergiaYAnimo();
-    guardarEstado();
+    if (lider.esLider()) guardarEstado(); // con VS Code abierto, la energía la guarda VS Code (si no, se pisan)
   } finally {
     consultandoAgy = false;
   }
@@ -494,8 +559,20 @@ async function medirSistema() {
 }
 
 async function medirMedia() {
-  const m = await controlesMod.leerMediaActual();
-  if (m === undefined) return;
+  // Si VS Code la leyó hace menos de 3.5 s, se usa esa; si no, se lee aquí y se comparte.
+  const c = compartido.get('koala.musica');
+  let m;
+  if (reciente(c, 3500)) {
+    const x = c.musica;
+    m = x ? { titulo: x.titulo, artista: x.artista || '', album: x.album || '', estado: x.sonando ? 'Playing' : 'Paused', app: x.app || '' } : null;
+  } else {
+    m = await controlesMod.leerMediaActual();
+    if (m === undefined) return;
+    compartido.update('koala.musica', {
+      musica: m ? { titulo: m.titulo, artista: m.artista, album: m.album, app: m.app, sonando: m.estado === 'Playing' } : null,
+      ts: Date.now(),
+    });
+  }
   if (JSON.stringify(m) !== JSON.stringify(mediaActual)) {
     mediaActual = m;
     enviarEstado();
@@ -527,7 +604,18 @@ function medirNotificaciones() {
 }
 
 async function medirServicios() {
-  servicios = await sistemaMod.revisarServicios(config().get('servicios', []));
+  const lista = config().get('servicios', []);
+  const firma = JSON.stringify(lista.map((s) => s.url));
+  // Si VS Code los revisó hace menos de 55 s, se toma su resultado (sus avisos ya salieron allá).
+  const c = compartido.get('koala.servicios');
+  if (reciente(c, 55000) && c.firma === firma) {
+    servicios = c.lista;
+    serviciosCaidos = new Set(servicios.filter((s) => !s.ok).map((s) => s.url));
+    enviarEstado();
+    return;
+  }
+  servicios = await sistemaMod.revisarServicios(lista);
+  compartido.update('koala.servicios', { firma, lista: servicios, ts: Date.now() });
   const caidos = new Set(servicios.filter((s) => !s.ok).map((s) => s.url));
   for (const s of servicios) {
     if (!s.ok && !serviciosCaidos.has(s.url)) {
@@ -547,7 +635,10 @@ async function medirClima() {
   const ciudad = String(config().get('clima.ciudad', '') || '').trim();
   const elegido = contexto.globalState.get('koala.lugarClima');
   if (!ciudad && !elegido) { climaActual = null; return; }
+  const c = compartido.get('koala.clima');
+  if (reciente(c, 14 * 60000) && c.ciudad === ciudad && c.clima && !c.clima.error) { climaActual = c.clima; return; }
   climaActual = await sistemaMod.clima(elegido && (!ciudad || elegido.etiqueta === ciudad) ? elegido : ciudad);
+  if (climaActual && !climaActual.error) compartido.update('koala.clima', { ciudad, clima: climaActual, ts: Date.now() });
 }
 
 // ---------- Temporada ----------
@@ -819,6 +910,7 @@ medirMedia();
 medirNotificaciones();
 medirClima().then(enviarEstado);
 medirServicios();
+adoptarUsoApi(compartido.get('koala.usoApi')); // el último dato de Anthropic, aunque este servidor no consulte
 consultarAnthropic(false);
 consultarAntigravity(true);
 vigilarCommits();

@@ -122,7 +122,7 @@ function crearPermisos({ dirKoala, alCambiar = () => {} }) {
     return pendiente ? { ...pendiente } : null;
   }
 
-  return { esLocal, visita, pedir, consultar, cancelar, responder, estado, token: () => TOKEN };
+  return { esLocal, visita, tokenValido, pedir, consultar, cancelar, responder, estado, token: () => TOKEN };
 }
 
 module.exports = { crearPermisos, esLocal };

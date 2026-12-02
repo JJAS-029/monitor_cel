@@ -79,6 +79,24 @@ Cómo funciona y por qué es seguro:
 - Si el reloj no está escuchando (no ha leído el estado con su token en los últimos 45 s), el hook no espera nada.
   Si no respondes a tiempo, o el servidor no está, Claude te pregunta en la PC como siempre.
 
+## Voz desde el reloj y `avisa`
+
+En el reloj (**Agentes → Voz**) puedes dictar o escribir:
+- **Pregúntale a Claude**: corre `claude -p` en el repo elegido, solo con herramientas de lectura, y te contesta en
+  máximo tres frases (notificación y pantalla).
+- **Encárgale una tarea**: `claude -p` con las herramientas normales en el repo elegido. Lo que pida permiso te llega
+  al reloj (ver arriba). Al terminar, te resume lo que hizo.
+- **Anota una idea**: se agrega a `<repo>/docs/ideas.md` con fecha (sin commit).
+
+Los repos son las carpetas con `.git` junto a este proyecto. Lo dictado viaja por stdin a `claude`, nunca dentro del
+comando. Un trabajo a la vez; pide el mismo token del reloj.
+
+**`avisa`**: vibra el reloj cuando termina un comando largo.
+```powershell
+python scripts/avisa.py npm test     # corre el comando y avisa ✅/❌ con su duración
+python scripts/avisa.py              # solo «Listo» (para ponerlo al final de otra cosa)
+```
+
 ## Si el celular no carga la página por Wi-Fi
 
 Permite el puerto `4747` en PowerShell (como administrador):

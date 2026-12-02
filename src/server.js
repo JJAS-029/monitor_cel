@@ -20,6 +20,7 @@ const antigravityMod = require('./antigravity');
 const controlesMod = require('./controles');
 const notificacionesMod = require('./notificaciones');
 const { crearPermisos } = require('./permisos');
+const { crearVoz } = require('./voz');
 
 const PORT = Number(process.env.PORT || 4747);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -38,6 +39,8 @@ const reciente = (c, ms) => !!(c && c.ts && Date.now() - c.ts < ms);
 const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
 // Aprobar permisos de Claude Code desde el reloj (ver src/permisos.js y scripts/koala-permiso.py).
 const permisos = crearPermisos({ dirKoala: path.join(DIR_CLAUDE, 'koala'), alCambiar: () => enviarEstado() });
+// Voz desde el reloj (preguntas, tareas e ideas para Claude) y «avisa» (ver src/voz.js y scripts/avisa.py).
+const voz = crearVoz({ repos: () => descubrirReposGit(), dirKoala: path.join(DIR_CLAUDE, 'koala'), alCambiar: () => enviarEstado() });
 const TURNO_MAXIMO_MS = 15 * 60 * 1000;
 
 const CLAVE_ESTADO = 'koala.estado';
@@ -722,6 +725,7 @@ function construirEstado() {
     }),
     claudeNecesita,
     permiso: permisos.estado(),
+    voz: voz.estado(),
     inactivoMin: alguienTrabajando() ? 0 : Math.floor((Date.now() - inicioServidor) / 60000),
     minutosSiesta: config().get('minutosParaSiesta', 20),
     minutosTreparse: config().get('minutosParaTreparse', 120),
@@ -869,6 +873,20 @@ const server = http.createServer(async (req, res) => {
   if (ruta === '/api/antigravity/raw' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(antigravityData, null, 2));
+    return;
+  }
+
+  // ---------- Voz desde el reloj (token) y avisos de la terminal (solo esta PC) ----------
+  if (ruta === '/api/voz' && req.method === 'POST') {
+    const out = permisos.tokenValido(req) ? voz.pedir(await leerCuerpo(req)) : { ok: false, error: 'token' };
+    res.writeHead(out.error === 'token' ? 403 : 200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(out));
+    return;
+  }
+  if (ruta === '/api/aviso' && req.method === 'POST') {
+    const out = permisos.esLocal(req) ? voz.avisar(await leerCuerpo(req)) : { ok: false, error: 'solo_local' };
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(out));
     return;
   }
 

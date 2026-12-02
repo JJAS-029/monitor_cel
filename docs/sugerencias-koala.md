@@ -91,3 +91,26 @@ porque comparten `necesidades` y si no la energía brinca de un valor a otro):
   Antigravity (si no hay grupo de Gemini, el promedio de todos los límites de agy);
 - en cada tick, si la energía es ≥ 65 el ánimo sube un 35 % de la distancia hacia ella; si es ≤ 35, baja un 35 %
   hacia `max(15, energía)`.
+
+## 5. Barras de Claude Code como «libre», igual que Antigravity
+
+En la tarjeta de cuotas, Antigravity dice lo que **queda** («40 % libre») y Claude Code lo que ya se **usó**
+(«67 % usado»). Para que todo se lea igual (como en el koala de VS Code), Claude Code también debe mostrar lo que queda.
+
+`pintarProbeta()` es la misma función en los dos koalas; desde koala_monitor (después de 1.13.2) acepta el atributo
+`data-libre` en el número: con él muestra `100 − usado` y la barra crece con lo que queda (el color sigue dependiendo
+de lo usado, para que se ponga ámbar o rojo cuando escasea). Sin el atributo hace lo mismo que hoy, así que VS Code
+no cambia.
+
+**a) `public/koala.js`**: copiar `pintarProbeta()` de koala_monitor `media/koala.js` (tal cual; son 22 líneas).
+
+**b) `public/index.html`**: marcar los dos números y cambiar la etiqueta:
+
+```html
+<div class="tit"><span>Sesión (5 h)</span><span><b id="p-cinco" data-libre>—</b> <small class="etq-uso">libre</small></span></div>
+…
+<div class="tit"><span>Semana</span><span><b id="p-semana" data-libre>—</b> <small class="etq-uso">libre</small></span></div>
+```
+
+Para comprobarlo: con Claude al 67 % usado, debe decir «33 % libre» y la barra llenar un tercio; recién reiniciada,
+«100 % libre» con la barra llena.

@@ -1013,14 +1013,6 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // El reloj verifica que una PC nueva conoce el token SIN que el token viaje: HMAC(token, reto).
-  if (ruta === '/api/identidad' && req.method === 'GET') {
-    const reto = String(urlObj.searchParams.get('n') || '').slice(0, 64);
-    const h = reto.length >= 16 ? require('crypto').createHmac('sha256', permisos.token()).update(reto).digest('hex') : '';
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ h }));
-    return;
-  }
 
   // Archivos estáticos en public/
   const archivo = ruta === '/' ? 'index.html' : ruta.replace(/^\/+/, '');

@@ -82,23 +82,50 @@ function crearGym({ dirGym }) {
     const plan = planes.find((p) => p.today && (p.today.actions || []).length) || planes[0];
     const t = plan && plan.today;
     const es = nombres();
-    const datos = !t ? { ok: true, hay: false } : {
+    const ejercicio = (a) => ({
+      id: a.actionId,
+      nombre: es[a.actionId] || a.name,
+      original: a.name, // tal como aparece en KeepStrong
+      descanso: Number(a.restSeconds) || 90,
+      unidad: a.weightUnit || 'kg',
+      series: (a.groups || []).map((g) => ({ kg: Number(g.weight) || 0, reps: Number(g.reps) || 0 })),
+    });
+    const datos = !t ? { ok: true, hay: false, semana: [] } : {
       ok: true,
       hay: (t.actions || []).length > 0,
       dia: t.dayStr,
       plan: plan.name || '',
       nombre: String((t.schedule && t.schedule.name) || '').trim(),
-      ejercicios: (t.actions || []).map((a) => ({
-        id: a.actionId,
-        nombre: es[a.actionId] || a.name,
-        original: a.name, // tal como aparece en KeepStrong
-        descanso: Number(a.restSeconds) || 90,
-        unidad: a.weightUnit || 'kg',
-        series: (a.groups || []).map((g) => ({ kg: Number(g.weight) || 0, reps: Number(g.reps) || 0 })),
-      })),
+      ejercicios: (t.actions || []).map(ejercicio),
+      semana: semana(plan, t, ejercicio),
     };
     cache = { ts: Date.now(), datos };
     return datos;
+  }
+
+  /**
+   * Hoy y los 6 días siguientes, para entrenar sin conexión. KeepStrong da el calendario del ciclo (schedules,
+   * con initSchedules como el ciclo que se repite) y las plantillas (templateDict); hoy usa sus pesos de hoy.
+   */
+  function semana(plan, t, ejercicio) {
+    const cal = plan.schedules || [];
+    const ciclo = plan.initSchedules || [];
+    const base = Number(t.scheduleIndex) || 0;
+    const y = Number(String(t.dayStr).slice(0, 4)), m = Number(String(t.dayStr).slice(4, 6)) - 1, d0 = Number(String(t.dayStr).slice(6, 8));
+    const out = [];
+    for (let d = 0; d < 7; d++) {
+      const f = new Date(Date.UTC(y, m, d0 + d));
+      const dia = f.toISOString().slice(0, 10).replace(/-/g, '');
+      const i = base + d;
+      const s = cal[i] || (ciclo.length ? ciclo[i % ciclo.length] : null);
+      const acciones = d === 0 ? (t.actions || []) : (s && s.tmpid && (plan.templateDict || {})[s.tmpid]) || [];
+      out.push({
+        dia,
+        nombre: String((s && s.name) || '').trim(),
+        ejercicios: acciones.map(ejercicio),
+      });
+    }
+    return out;
   }
 
   /** Guarda una sesión hecha en el reloj (lista acotada a las últimas 200). */

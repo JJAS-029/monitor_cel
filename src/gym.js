@@ -147,7 +147,8 @@ function crearGym({ dirGym }) {
         id: String(e.id || '').slice(0, 40),
         nombre: String(e.nombre || '').slice(0, 80),
         series: (Array.isArray(e.series) ? e.series : []).slice(0, 20)
-          .map((s) => ({ kg: Number(s.kg) || 0, reps: Number(s.reps) || 0 })),
+          .map((s) => Object.assign({ kg: Number(s.kg) || 0, reps: Number(s.reps) || 0 },
+            Number.isFinite(Number(s.lb)) && s.lb !== null && s.lb !== undefined ? { lb: Number(s.lb) } : {})), // lb: anotado en libras
       })),
     });
     try {

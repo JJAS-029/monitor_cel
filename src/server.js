@@ -21,6 +21,7 @@ const controlesMod = require('./controles');
 const notificacionesMod = require('./notificaciones');
 const { crearPermisos } = require('./permisos');
 const { crearVoz } = require('./voz');
+const { crearGym } = require('./gym');
 
 const PORT = Number(process.env.PORT || 4747);
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -39,6 +40,8 @@ const reciente = (c, ms) => !!(c && c.ts && Date.now() - c.ts < ms);
 const RUTA_LIDER = path.join(DIR_CLAUDE, 'koala', 'lider.json');
 // Aprobar permisos de Claude Code desde el reloj (ver src/permisos.js y scripts/koala-permiso.py).
 const permisos = crearPermisos({ dirKoala: path.join(DIR_CLAUDE, 'koala'), alCambiar: () => enviarEstado() });
+// Gym en el reloj: rutina de hoy de KeepStrong (la llave se queda en el .env del repo gym, carpeta hermana).
+const gym = crearGym({ dirGym: path.join(path.dirname(path.join(__dirname, '..')), 'gym') });
 // Voz desde el reloj (preguntas, tareas e ideas para Claude) y «avisa» (ver src/voz.js y scripts/avisa.py).
 const voz = crearVoz({
   repos: () => descubrirReposGit(),
@@ -971,6 +974,22 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(out));
     return;
   }
+  // ---------- Gym (reloj, con token) ----------
+  if (ruta === '/api/gym/hoy' && req.method === 'GET') {
+    let out;
+    if (!permisos.tokenValido(req)) out = { ok: false, error: 'token' };
+    else out = await gym.hoy().catch((e) => ({ ok: false, error: String(e.message || e) }));
+    res.writeHead(out.error === 'token' ? 403 : 200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(out));
+    return;
+  }
+  if (ruta === '/api/gym/sesion' && req.method === 'POST') {
+    const out = permisos.tokenValido(req) ? gym.guardar(await leerCuerpo(req)) : { ok: false, error: 'token' };
+    res.writeHead(out.error === 'token' ? 403 : 200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(out));
+    return;
+  }
+
   if (ruta === '/api/aviso' && req.method === 'POST') {
     const out = permisos.esLocal(req) ? voz.avisar(await leerCuerpo(req)) : { ok: false, error: 'solo_local' };
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

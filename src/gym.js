@@ -1,0 +1,125 @@
+'use strict';
+// Gym en el reloj (JJAS Tools): la rutina de hoy de KeepStrong y las sesiones hechas en el reloj.
+//
+// - La llave de la API de KeepStrong NO se copia aquí: se lee del .env del repo gym (carpeta hermana) o de la
+//   variable de entorno KEEPSTRONG_TOKEN. Nunca se manda al reloj ni se escribe en logs.
+// - La API no deja guardar entrenamientos de fuerza: el reloj registra la sesión y muestra un resumen para copiarlo
+//   a mano en la app; aquí además se guarda en gym/stats/reloj_sesiones.json (stats/ no se sube al repo).
+// - Nombres en español: se toman de los comentarios de gym/entrena.py ("act_x" … # Press hombro máquina (8-12)).
+
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+
+const BASE = 'https://lianlian.gzyunke.cn';
+const SKILL_VERSION = '1.29.0';
+const CACHE_MS = 10 * 60000;
+
+function crearGym({ dirGym }) {
+  let cache = null; // { ts, datos }
+
+  function llave() {
+    if (process.env.KEEPSTRONG_TOKEN) return process.env.KEEPSTRONG_TOKEN.trim();
+    try {
+      const m = fs.readFileSync(path.join(dirGym, '.env'), 'utf8').match(/^KEEPSTRONG_TOKEN=(.+)$/m);
+      return m ? m[1].trim().replace(/^["']|["']$/g, '') : '';
+    } catch (e) { return ''; }
+  }
+
+  /** actionId → nombre en español, de los comentarios de entrena.py. */
+  function nombres() {
+    const out = {};
+    try {
+      const texto = fs.readFileSync(path.join(dirGym, 'entrena.py'), 'utf8');
+      for (const linea of texto.split('\n')) {
+        const id = linea.match(/"actionId":\s*"(act_[a-z0-9]+)"/i);
+        const nom = linea.match(/#\s*([^#(\n]+?)\s*(\(|$)/);
+        if (id && nom) out[id[1]] = nom[1].trim();
+      }
+    } catch (e) { /* sin entrena.py: nombres originales */ }
+    return out;
+  }
+
+  function pedir(ruta) {
+    return new Promise((resolver, rechazar) => {
+      const k = llave();
+      if (!k) return rechazar(new Error('sin_llave'));
+      const req = https.get(BASE + ruta, {
+        headers: {
+          Authorization: `Bearer ${k}`,
+          'X-KeepStrong-Skill-Version': SKILL_VERSION,
+          'X-KeepStrong-Agent-Name': 'JJAS Tools',
+          'X-Timezone-Offset': String(-new Date().getTimezoneOffset()), // minutos al este de UTC
+        },
+        timeout: 15000,
+      }, (res) => {
+        let d = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { if (d.length < 2_000_000) d += c; });
+        res.on('end', () => {
+          if (res.statusCode !== 200) return rechazar(new Error('http_' + res.statusCode));
+          try { resolver(JSON.parse(d)); } catch (e) { rechazar(e); }
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('timeout')));
+      req.on('error', rechazar);
+    });
+  }
+
+  /** La rutina de hoy, compacta para el reloj. */
+  async function hoy() {
+    if (cache && Date.now() - cache.ts < CACHE_MS) return cache.datos;
+    const r = await pedir('/api/v1/ai/training/running-plans');
+    const plan = (r.list || [])[0];
+    const t = plan && plan.today;
+    const es = nombres();
+    const datos = !t ? { ok: true, hay: false } : {
+      ok: true,
+      hay: (t.actions || []).length > 0,
+      dia: t.dayStr,
+      plan: plan.name || '',
+      nombre: String((t.schedule && t.schedule.name) || '').trim(),
+      ejercicios: (t.actions || []).map((a) => ({
+        id: a.actionId,
+        nombre: es[a.actionId] || a.name,
+        original: a.name, // tal como aparece en KeepStrong
+        descanso: Number(a.restSeconds) || 90,
+        unidad: a.weightUnit || 'kg',
+        series: (a.groups || []).map((g) => ({ kg: Number(g.weight) || 0, reps: Number(g.reps) || 0 })),
+      })),
+    };
+    cache = { ts: Date.now(), datos };
+    return datos;
+  }
+
+  /** Guarda una sesión hecha en el reloj (lista acotada a las últimas 200). */
+  function guardar(sesion) {
+    if (!sesion || typeof sesion !== 'object' || !Array.isArray(sesion.ejercicios)) return { ok: false, error: 'sesion' };
+    const ruta = path.join(dirGym, 'stats', 'reloj_sesiones.json');
+    let lista = [];
+    try { lista = JSON.parse(fs.readFileSync(ruta, 'utf8')); } catch (e) { /* nuevo */ }
+    if (!Array.isArray(lista)) lista = [];
+    const limpia = JSON.parse(JSON.stringify(sesion)).ejercicios.slice(0, 30);
+    lista.push({
+      dia: String(sesion.dia || '').slice(0, 8),
+      nombre: String(sesion.nombre || '').slice(0, 80),
+      inicio: Number(sesion.inicio) || 0,
+      fin: Number(sesion.fin) || 0,
+      ejercicios: limpia.map((e) => ({
+        id: String(e.id || '').slice(0, 40),
+        nombre: String(e.nombre || '').slice(0, 80),
+        series: (Array.isArray(e.series) ? e.series : []).slice(0, 20)
+          .map((s) => ({ kg: Number(s.kg) || 0, reps: Number(s.reps) || 0 })),
+      })),
+    });
+    try {
+      fs.mkdirSync(path.dirname(ruta), { recursive: true });
+      fs.writeFileSync(ruta, JSON.stringify(lista.slice(-200), null, 1));
+      return { ok: true };
+    } catch (e) { return { ok: false, error: 'disco' }; }
+  }
+
+  return { hoy, guardar };
+}
+
+module.exports = { crearGym };

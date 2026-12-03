@@ -5,7 +5,8 @@
 //   variable de entorno KEEPSTRONG_TOKEN. Nunca se manda al reloj ni se escribe en logs.
 // - La API no deja guardar entrenamientos de fuerza: el reloj registra la sesión y muestra un resumen para copiarlo
 //   a mano en la app; aquí además se guarda en gym/stats/reloj_sesiones.json (stats/ no se sube al repo).
-// - Nombres en español: se toman de los comentarios de gym/entrena.py ("act_x" … # Press hombro máquina (8-12)).
+// - Nombres en español: se toman de los comentarios de los .py del repo gym ("act_x" … # Press hombro máquina (8-12)),
+//   así una rutina nueva (entrena_v4.py, etc.) también sale en español.
 
 const fs = require('fs');
 const path = require('path');
@@ -26,17 +27,23 @@ function crearGym({ dirGym }) {
     } catch (e) { return ''; }
   }
 
-  /** actionId → nombre en español, de los comentarios de entrena.py. */
+  /** actionId → nombre en español, de los comentarios de los .py del repo gym (los más nuevos ganan). */
   function nombres() {
     const out = {};
+    let archivos = [];
     try {
-      const texto = fs.readFileSync(path.join(dirGym, 'entrena.py'), 'utf8');
-      for (const linea of texto.split('\n')) {
-        const id = linea.match(/"actionId":\s*"(act_[a-z0-9]+)"/i);
-        const nom = linea.match(/#\s*([^#(\n]+?)\s*(\(|$)/);
-        if (id && nom) out[id[1]] = nom[1].trim();
-      }
-    } catch (e) { /* sin entrena.py: nombres originales */ }
+      archivos = fs.readdirSync(dirGym).filter((f) => f.endsWith('.py'))
+        .map((f) => ({ f, t: fs.statSync(path.join(dirGym, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+    } catch (e) { /* sin repo gym: nombres originales */ }
+    for (const { f } of archivos) {
+      try {
+        for (const linea of fs.readFileSync(path.join(dirGym, f), 'utf8').split('\n')) {
+          const id = linea.match(/"actionId":\s*"(act_[a-z0-9]+)"/i);
+          const nom = linea.match(/#\s*([^#(\n]+?)\s*(\(|$)/);
+          if (id && nom) out[id[1]] = nom[1].trim();
+        }
+      } catch (e) { /* */ }
+    }
     return out;
   }
 
@@ -67,10 +74,12 @@ function crearGym({ dirGym }) {
   }
 
   /** La rutina de hoy, compacta para el reloj. */
-  async function hoy() {
-    if (cache && Date.now() - cache.ts < CACHE_MS) return cache.datos;
+  async function hoy(fresca) {
+    if (!fresca && cache && Date.now() - cache.ts < CACHE_MS) return cache.datos;
     const r = await pedir('/api/v1/ai/training/running-plans');
-    const plan = (r.list || [])[0];
+    // Siempre la rutina más reciente: el plan en curso que empezó al último y tiene entrenamiento hoy.
+    const planes = (r.list || []).slice().sort((a, b) => (b.startTs || b.createTs || 0) - (a.startTs || a.createTs || 0));
+    const plan = planes.find((p) => p.today && (p.today.actions || []).length) || planes[0];
     const t = plan && plan.today;
     const es = nombres();
     const datos = !t ? { ok: true, hay: false } : {

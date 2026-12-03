@@ -978,7 +978,7 @@ const server = http.createServer(async (req, res) => {
   if (ruta === '/api/gym/hoy' && req.method === 'GET') {
     let out;
     if (!permisos.tokenValido(req)) out = { ok: false, error: 'token' };
-    else out = await gym.hoy().catch((e) => ({ ok: false, error: String(e.message || e) }));
+    else out = await gym.hoy(urlObj.searchParams.get('fresca') === '1').catch((e) => ({ ok: false, error: String(e.message || e) }));
     res.writeHead(out.error === 'token' ? 403 : 200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(out));
     return;

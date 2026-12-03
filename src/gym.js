@@ -98,6 +98,7 @@ function crearGym({ dirGym }) {
       nombre: String((t.schedule && t.schedule.name) || '').trim(),
       ejercicios: (t.actions || []).map(ejercicio),
       semana: semana(plan, t, ejercicio),
+      ciclo: (plan.initSchedules || []).length || 7, // días que dura el ciclo: el reloj lo repite si no se conecta
     };
     cache = { ts: Date.now(), datos };
     return datos;
@@ -113,7 +114,8 @@ function crearGym({ dirGym }) {
     const base = Number(t.scheduleIndex) || 0;
     const y = Number(String(t.dayStr).slice(0, 4)), m = Number(String(t.dayStr).slice(4, 6)) - 1, d0 = Number(String(t.dayStr).slice(6, 8));
     const out = [];
-    for (let d = 0; d < 7; d++) {
+    // Un ciclo completo (mín. 7 días): con eso el reloj puede repetirlo sin conexión el tiempo que haga falta.
+    for (let d = 0; d < Math.max(7, ciclo.length); d++) {
       const f = new Date(Date.UTC(y, m, d0 + d));
       const dia = f.toISOString().slice(0, 10).replace(/-/g, '');
       const i = base + d;

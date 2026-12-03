@@ -902,9 +902,30 @@ function leerCuerpo(req) {
   });
 }
 
+// ---------- Seguridad (auditoría 2026-12-02) ----------
+// Solo hablamos con quien nos llama por un nombre nuestro (bloquea DNS rebinding desde una web) y todo POST debe
+// ser JSON (una web ajena no puede mandarlo sin preflight CORS, que no contestamos): adiós CSRF.
+function hostPermitido(req) {
+  const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  const nombre = os.hostname().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === nombre || h === `${nombre}.local` ||
+    obtenerIpsLocales().includes(h);
+}
+
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const ruta = urlObj.pathname;
+
+  if ((ruta.startsWith('/api') || ruta.startsWith('/events')) && !hostPermitido(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('host');
+    return;
+  }
+  if (req.method === 'POST' && !/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
+    res.writeHead(415, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('json');
+    return;
+  }
 
   if (ruta === '/events/reloj') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -979,10 +1000,25 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (ruta === '/api/action' && req.method === 'POST') {
+    // Bloquear la PC, música, servicios, alarmas…: solo con el token (reloj o panel que ya lo tiene).
+    if (!permisos.tokenValido(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'token' }));
+      return;
+    }
     const body = await leerCuerpo(req);
     const out = await manejarMensaje(body);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(out));
+    return;
+  }
+
+  // El reloj verifica que una PC nueva conoce el token SIN que el token viaje: HMAC(token, reto).
+  if (ruta === '/api/identidad' && req.method === 'GET') {
+    const reto = String(urlObj.searchParams.get('n') || '').slice(0, 64);
+    const h = reto.length >= 16 ? require('crypto').createHmac('sha256', permisos.token()).update(reto).digest('hex') : '';
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ h }));
     return;
   }
 

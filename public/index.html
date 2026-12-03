@@ -211,6 +211,7 @@
     window.acquireVsCodeApi = function () {
       return {
         postMessage: function (msg) {
+          if (window.koalaPost) { window.koalaPost(msg); return; } // con el token (desk.js)
           fetch('/api/action', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

@@ -4,13 +4,30 @@
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function enviar(msg) {
+  // Acciones con el token del reloj (~/.claude/koala/reloj-token): se pide una vez y se guarda en este navegador.
+  function tokenPanel(pedir) {
+    let t = '';
+    try { t = localStorage.getItem('koalaToken') || ''; } catch (e) { /* */ }
+    if (!t && pedir) {
+      t = (window.prompt('Token del reloj (archivo ~/.claude/koala/reloj-token en la PC):') || '').trim().toLowerCase();
+      try { if (t) localStorage.setItem('koalaToken', t); } catch (e) { /* */ }
+    }
+    return t;
+  }
+  function enviar(msg, reintento) {
     return fetch('/api/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Koala-Token': tokenPanel(false) },
       body: JSON.stringify(msg),
+    }).then((r) => {
+      if (r.status === 403 && !reintento) {
+        try { localStorage.removeItem('koalaToken'); } catch (e) { /* */ }
+        if (tokenPanel(true)) return enviar(msg, true);
+      }
+      return r;
     }).catch(() => {});
   }
+  window.koalaPost = enviar;
 
   // ---------- Carruseles Bento / Live Tiles (1x1, 1x2, 2x1 tipo Windows Phone) ----------
   const TARJETAS = [

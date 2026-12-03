@@ -37,6 +37,14 @@ function hoy() {
 }
 
 /** auto -> el agente con cuota: Claude, salvo que esté bajo y Gemini tenga más. */
+/** Termina el proceso y sus hijos (con shell: true, kill() solo mataría cmd.exe en Windows). */
+function matarArbol(hijo) {
+  if (process.platform === 'win32' && hijo.pid) {
+    try { require('child_process').execFile('taskkill', ['/pid', String(hijo.pid), '/T', '/F'], { windowsHide: true }); return; } catch (e) { /* */ }
+  }
+  try { hijo.kill(); } catch (e) { /* */ }
+}
+
 function elegirAgente(pedido, libre) {
   if (pedido === 'claude' || pedido === 'gemini') return pedido;
   const c = libre.claude;
@@ -86,7 +94,7 @@ function crearVoz({ repos, dirKoala, cuotas = () => ({}), alCambiar = () => {} }
     let errores = '';
     hijo.stdout.on('data', (c) => { if (salida.length < 200000) salida += c; });
     hijo.stderr.on('data', (c) => { if (errores.length < 4000) errores += c; });
-    const reloj = setTimeout(() => { hijo.kill(); terminar('error', 'Tardó demasiado y lo detuve.'); },
+    const reloj = setTimeout(() => { matarArbol(hijo); terminar('error', 'Tardó demasiado y lo detuve.'); },
       LIMITE_MS[t.modo]);
     hijo.on('error', (e) => { clearTimeout(reloj); terminar('error', 'No pude abrir Claude: ' + e.message); });
     hijo.on('close', (codigo) => {
@@ -114,7 +122,7 @@ function crearVoz({ repos, dirKoala, cuotas = () => ({}), alCambiar = () => {} }
     const hijo = spawn(AGY, args, { cwd: dir, windowsHide: true }); // sin shell: el texto es un solo argumento
     let salida = '';
     hijo.stdout.on('data', (c) => { if (salida.length < 200000) salida += c; });
-    const reloj = setTimeout(() => { hijo.kill(); terminar('error', 'Tardó demasiado y lo detuve.'); },
+    const reloj = setTimeout(() => { matarArbol(hijo); terminar('error', 'Tardó demasiado y lo detuve.'); },
       LIMITE_MS[t.modo]);
     hijo.on('error', (e) => { clearTimeout(reloj); terminar('error', 'No pude abrir agy: ' + e.message); });
     hijo.on('close', (codigo) => {
@@ -154,7 +162,10 @@ function crearVoz({ repos, dirKoala, cuotas = () => ({}), alCambiar = () => {} }
     if (!r) return { ok: false, error: 'sin_repos' };
     // «seguir»: misma conversación, mismo agente y mismo repo que el último trabajo.
     const previo = body.seguir && trabajo && trabajo.sesion && trabajo.modo !== 'idea' ? trabajo : null;
-    const agente = previo ? previo.agente : modo === 'idea' ? null : elegirAgente(body.agente, cuotas());
+    // Tareas SIEMPRE con Claude: es donde tus permisos llegan al reloj. agy --mode accept-edits editaría sin
+    // preguntarte (auditoría de seguridad 2026-12-02). Gemini queda para preguntas (modo plan, solo lee).
+    const agente = previo ? (modo === 'tarea' ? 'claude' : previo.agente)
+      : modo === 'idea' ? null : modo === 'tarea' ? 'claude' : elegirAgente(body.agente, cuotas());
     const repoFinal = previo ? (lista.find((x) => x.nombre === previo.repo) || r) : r;
     const t = nuevo(modo, texto, repoFinal.nombre, agente, previo ? previo.sesion : null);
     if (modo === 'idea') anotarIdea(t, repoFinal.dir);

@@ -753,9 +753,51 @@ function construirEstado() {
 }
 
 function enviarEstado() {
+  avisarReloj();
   if (!clientesSSE.size) return;
   emitir(construirEstado());
 }
+
+// ---------- Canal en vivo ligero para el reloj (JJAS Tools, Wear OS) ----------
+// /events manda el estado completo (~15 KB) en cada cambio, incluido el CPU cada 3 s: caro para un reloj.
+// /events/reloj manda solo los campos que usa el reloj, redondeados, y solo cuando cambian; más un latido
+// cada 25 s que mantiene viva la conexión y, con el token, le dice al hook de permisos que el reloj escucha.
+const clientesReloj = new Set();
+let ultimoReloj = '';
+
+function estadoReloj() {
+  const e = construirEstado();
+  const r = (x) => Math.round(x || 0);
+  const n = e.necesidades || {};
+  return {
+    necesidades: { saciedad: r(n.saciedad), animo: r(n.animo), energia: r(n.energia) },
+    claude: e.claude,
+    antigravityActivo: e.antigravityActivo,
+    claudeNecesita: e.claudeNecesita,
+    permiso: e.permiso,
+    uso: { cinco: e.uso && e.uso.cinco, semana: e.uso && e.uso.semana, modelo: e.uso && e.uso.modelo },
+    antigravity: { modelos: ((e.antigravity && e.antigravity.modelos) || []).filter((m) => /gemini/i.test(m.grupo || m.nombre)) },
+    hoy: { tokens: Math.round(((e.hoy && e.hoy.tokens) || 0) / 10000) * 10000 }, // sin cambios por cada token
+    rutina: { agua: e.rutina && e.rutina.agua, metaAgua: e.rutina && e.rutina.metaAgua },
+    voz: e.voz,
+    sistema: { host: e.sistema && e.sistema.host },
+  };
+}
+
+function avisarReloj() {
+  if (!clientesReloj.size) return;
+  const txt = JSON.stringify(estadoReloj());
+  if (txt === ultimoReloj) return;
+  ultimoReloj = txt;
+  for (const res of clientesReloj) res.write(`data: ${txt}\n\n`);
+}
+
+setInterval(() => {
+  for (const res of clientesReloj) {
+    res.write(': latido\n\n');
+    if (res.relojConToken) permisos.visto();
+  }
+}, 25000);
 
 // ---------- Acciones desde el celular ----------
 const EFECTOS = { comer: ['saciedad', 35], jugar: ['animo', 25], mimar: ['animo', 10] };
@@ -863,6 +905,18 @@ function leerCuerpo(req) {
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const ruta = urlObj.pathname;
+
+  if (ruta === '/events/reloj') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.relojConToken = !!req.headers['x-koala-token'] && permisos.tokenValido(req);
+    if (res.relojConToken) permisos.visto();
+    const txt = JSON.stringify(estadoReloj());
+    ultimoReloj = txt;
+    res.write(`data: ${txt}\n\n`); // estado inicial al conectar
+    clientesReloj.add(res);
+    req.on('close', () => clientesReloj.delete(res));
+    return;
+  }
 
   if (ruta === '/events') {
     res.writeHead(200, {

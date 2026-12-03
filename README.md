@@ -79,6 +79,13 @@ Cómo funciona y por qué es seguro:
 - Si el reloj no está escuchando (no ha leído el estado con su token en los últimos 45 s), el hook no espera nada.
   Si no respondes a tiempo, o el servidor no está, Claude te pregunta en la PC como siempre.
 
+## Canal en vivo para el reloj (`/events/reloj`)
+
+`/events` manda el estado completo (varios KB) en cada cambio, incluido el uso de CPU cada 3 s. Para el reloj hay un
+canal ligero: `/events/reloj` (SSE) manda solo los campos que usa el reloj, redondeados (~0.5 KB), **solo cuando
+cambian**, y un latido cada 25 s. Con el token del reloj (`X-Koala-Token`), el latido cuenta como «el reloj escucha»
+para el hook de permisos. El reloj lo usa mientras un agente trabaja; el resto del tiempo consulta cada minuto.
+
 ## Voz desde el reloj y `avisa`
 
 En el reloj (**Agentes → Voz**) puedes dictar o escribir:

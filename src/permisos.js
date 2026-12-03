@@ -122,7 +122,10 @@ function crearPermisos({ dirKoala, alCambiar = () => {} }) {
     return pendiente ? { ...pendiente } : null;
   }
 
-  return { esLocal, visita, tokenValido, pedir, consultar, cancelar, responder, estado, token: () => TOKEN };
+  /** El reloj sigue conectado al canal en vivo con su token: cuenta como «escuchando». */
+  function visto() { relojVisto = Date.now(); }
+
+  return { esLocal, visita, visto, tokenValido, pedir, consultar, cancelar, responder, estado, token: () => TOKEN };
 }
 
 module.exports = { crearPermisos, esLocal };
